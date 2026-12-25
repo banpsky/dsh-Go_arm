@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Linux x64 desktop app into a single-file AppImage and/or portable tar.gz bundle:
+# Builds the Linux desktop app (x64 or arm64, matching the build host) into a single-file AppImage and/or portable tar.gz bundle:
 #   tooling/build-desktop-linux.sh [--out dist] [--format all|appimage|tar] [--entry <dart file>] [--build-name <x.y.z>] [--build-number <code>] [--flutter <bin>] [--dry-run]
 #
 # --entry builds another entry point and names artifacts with -entry; the shipped build omits --entry.
@@ -13,15 +13,36 @@ set -euo pipefail
 
 # https://nodejs.org/dist/v22.24.0/SHASUMS256.txt
 readonly NODE_VERSION="22.24.0"
-readonly NODE_ARCHIVE="node-v${NODE_VERSION}-linux-x64.tar.xz"
-readonly NODE_URL="https://nodejs.org/dist/v${NODE_VERSION}/${NODE_ARCHIVE}"
-readonly NODE_SHA256="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
 
 # https://github.com/AppImage/type2-runtime/releases/tag/20251108
 readonly APPIMAGE_RUNTIME_VERSION="20251108"
-readonly APPIMAGE_RUNTIME_FILE="runtime-x86_64-${APPIMAGE_RUNTIME_VERSION}"
-readonly APPIMAGE_RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-x86_64"
-readonly APPIMAGE_RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+
+# The bundle arch is the build host's: Flutter has no Linux x64 -> arm64 cross-build, so an
+# arm64 bundle is built on an arm64 host and an x64 bundle on x86_64.
+host_arch=$(uname -m)
+case "$host_arch" in
+  x86_64)
+    readonly NODE_ARCH="x64"
+    readonly NODE_SHA256="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+    readonly APPIMAGE_RUNTIME="runtime-x86_64"
+    readonly APPIMAGE_RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    ;;
+  aarch64 | arm64)
+    readonly NODE_ARCH="arm64"
+    readonly NODE_SHA256="2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
+    readonly APPIMAGE_RUNTIME="runtime-aarch64"
+    readonly APPIMAGE_RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+    ;;
+  *)
+    printf 'build-desktop-linux: unsupported build host architecture %s (x86_64 or aarch64 only)\n' "$host_arch" >&2
+    exit 1
+    ;;
+esac
+
+readonly NODE_ARCHIVE="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"
+readonly NODE_URL="https://nodejs.org/dist/v${NODE_VERSION}/${NODE_ARCHIVE}"
+readonly APPIMAGE_RUNTIME_FILE="${APPIMAGE_RUNTIME}-${APPIMAGE_RUNTIME_VERSION}"
+readonly APPIMAGE_RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/${APPIMAGE_RUNTIME}"
 
 readonly APP_ID="io.github.ccch1mneyyy.dsh_go"
 
@@ -38,7 +59,7 @@ readonly BUNDLED_SYSTEM_LIBS=(
 
 ROOT=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 APP="$ROOT/app"
-RELEASE_DIR="$APP/build/linux/x64/release/bundle"
+RELEASE_DIR="$APP/build/linux/${NODE_ARCH}/release/bundle"
 
 usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { printf 'build-desktop-linux: %s\n' "$*" >&2; exit 1; }
@@ -136,6 +157,7 @@ fi
 app_version="${version}+${code}"
 build_args=(
   build linux --release --no-pub
+  --target-platform "linux-${NODE_ARCH}"
   --build-name "$version"
   --build-number "$code"
   "--dart-define=DSH_APP_VERSION=$app_version"
@@ -150,9 +172,8 @@ if ((dry_run)); then
 fi
 
 host_os=$(uname -s)
-host_arch=$(uname -m)
-[[ "$host_os" == Linux && "$host_arch" == x86_64 ]] \
-  || die "Linux x86_64 host required (got ${host_os}/${host_arch})"
+[[ "$host_os" == Linux ]] \
+  || die "Linux host required (got ${host_os}/${host_arch}, building the ${NODE_ARCH} bundle)"
 
 required_tools=("$flutter_bin" curl tar sha256sum patchelf ldd)
 if ((want_appimage)); then
@@ -215,7 +236,7 @@ entry_suffix=""
 if [[ -n "$entry" ]]; then
   entry_suffix="-entry"
 fi
-bundle_name="dsh-go-linux-x64-${version}${entry_suffix}"
+bundle_name="dsh-go-linux-${NODE_ARCH}-${version}${entry_suffix}"
 
 work_dir=$(mktemp -d "$cache_dir/work.XXXXXX")
 extract_dir="$work_dir/extract"
@@ -224,8 +245,8 @@ mkdir -p "$extract_dir" "$stage_dir"
 
 cp -a "$RELEASE_DIR/." "$stage_dir/"
 
-tar -xJf "$node_tarball" -C "$extract_dir" "node-v${NODE_VERSION}-linux-x64/bin/node"
-install -Dm755 "$extract_dir/node-v${NODE_VERSION}-linux-x64/bin/node" "$stage_dir/data/node/node"
+tar -xJf "$node_tarball" -C "$extract_dir" "node-v${NODE_VERSION}-linux-${NODE_ARCH}/bin/node"
+install -Dm755 "$extract_dir/node-v${NODE_VERSION}-linux-${NODE_ARCH}/bin/node" "$stage_dir/data/node/node"
 printf '%s\n' "$NODE_VERSION" > "$stage_dir/data/node/VERSION"
 
 resolve_system_lib() {
