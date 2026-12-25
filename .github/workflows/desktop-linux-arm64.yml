@@ -45,10 +45,18 @@ jobs:
             squashfs-tools \
             desktop-file-utils
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
+      # Flutter publishes no Linux arm64 SDK archive (releases_linux.json lists x64 only), so
+      # subosito/flutter-action cannot resolve a pinned version on this runner. Clone the tag
+      # instead; the tool fetches its own arm64 Dart SDK and engine artifacts on first run.
+      - name: Install Flutter from git
+        run: |
+          git clone --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Warm up the Flutter tool
+        run: |
+          flutter --version
+          flutter config --no-analytics
 
       - name: Verify lockfile, script modes and the arch-aware build script
         run: |
